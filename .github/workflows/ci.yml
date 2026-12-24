@@ -1,22 +1,54 @@
-name: Backend CI
+name: Backend CI/CD
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish images from main only (no deployment)
+        type: boolean
+        default: false
+      release_tag:
+        description: Published release for production (e.g. v1.2.3)
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
-  group: backend-ci-${{ github.ref }}
+  group: backend-ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'check' }}
   cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      - name: Check PR route
+        if: github.event_name == 'pull_request'
+        env:
+          SOURCE: ${{ github.head_ref }}
+          TARGET: ${{ github.base_ref }}
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == develop && "$SOURCE" == feature/?* ]]; then
+            exit 0
+          fi
+          [[ "$SOURCE_REPO" == "$GITHUB_REPOSITORY" ]]
+          if [[ "$TARGET" == develop && "$SOURCE" == main ]]; then
+            [[ "$TITLE" =~ ^\[Sync\]\ v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          else
+            [[ "$TARGET" == main && "$SOURCE" == develop ]]
+            [[ "$TITLE" =~ ^\[Release\]\ v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Simulate deployment and rollback
+        run: bash deploy/test.sh
       - name: Validate CI Compose
         run: docker compose -f compose.ci.yaml config --quiet
       - name: Run API tests with isolated PostgreSQL and Flyway
@@ -33,3 +65,128 @@ jobs:
       - name: Remove isolated test services
         if: always()
         run: docker compose -f compose.ci.yaml down --volumes --remove-orphans
+      - name: Save verified images
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && ((inputs.publish && inputs.release_tag == '') || (inputs.release_tag != '' && vars.AWS_CD_ENABLED == 'true'))
+        run: docker save -o images.tar gallery-api-ci gallery-ingest-ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && ((inputs.publish && inputs.release_tag == '') || (inputs.release_tag != '' && vars.AWS_CD_ENABLED == 'true'))
+        with:
+          name: images-${{ github.run_id }}
+          path: images.tar
+          overwrite: true
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && ((inputs.publish && inputs.release_tag == '') || (inputs.release_tag != '' && vars.AWS_CD_ENABLED == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ecr
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify current main and published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          main=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          [[ "$main" == "$GITHUB_SHA" ]]
+          if [[ -n "$TAG" ]]; then
+            [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            release=$(gh api "$repo/releases/tags/$TAG")
+            jq -e --arg tag "$TAG" '.tag_name == $tag and (.draft or .prerelease | not)' <<< "$release"
+            target=$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)
+            [[ "$target" == "$GITHUB_SHA" ]]
+          fi
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: images-${{ github.run_id }}
+      - run: docker load -i images.tar
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-northeast-2
+      - name: Push private images
+        id: push
+        shell: bash
+        run: |
+          set -euo pipefail
+          registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          trap 'docker logout "$registry"' EXIT
+          tag="$GITHUB_SHA-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          for service in api ingest; do
+            target="$registry/gallery-$service:$tag"
+            docker tag "gallery-$service-ci" "$target"
+            docker push "$target"
+            echo "- $target" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  deploy:
+    needs: publish
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && vars.AWS_CD_ENABLED == 'true'
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify current main and published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          main=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          [[ "$main" == "$GITHUB_SHA" ]]
+          if [[ -n "$TAG" ]]; then
+            [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            release=$(gh api "$repo/releases/tags/$TAG")
+            jq -e --arg tag "$TAG" '.tag_name == $tag and (.draft or .prerelease | not)' <<< "$release"
+            target=$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)
+            [[ "$target" == "$GITHUB_SHA" ]]
+          fi
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+      - name: Deploy backend through Systems Manager
+        env:
+          INSTANCE: ${{ vars.EC2_INSTANCE_ID }}
+          TAG: ${{ needs.publish.outputs.tag }}
+        run: |
+          set -euo pipefail
+          command_id=$(aws ssm send-command --document-name GalleryDeployBackend \
+            --instance-ids "$INSTANCE" --parameters "Tag=$TAG" --timeout-seconds 120 \
+            --query Command.CommandId --output text)
+          echo "SSM command $command_id"
+          for _ in {1..180}; do
+            if status=$(aws ssm get-command-invocation --command-id "$command_id" \
+              --instance-id "$INSTANCE" --query Status --output text 2>error.log); then
+              case "$status" in
+                Success) echo "Deployed $TAG" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+                Pending|InProgress|Delayed) ;;
+                *) echo "SSM status $status"; exit 1 ;;
+              esac
+            elif ! grep -q InvocationDoesNotExist error.log; then
+              cat error.log >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "Timed out waiting for SSM"
+          exit 1

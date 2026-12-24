@@ -23,7 +23,7 @@ docker build -t gallery-ingest-ci workers/ingest
 docker run --rm gallery-ingest-ci npm test
 ```
 
-- `.github/workflows/ci.yml`: main push·PR·수동 실행 → 격리 PostgreSQL/Flyway/API 테스트 → Sharp 테스트 → API 이미지 빌드.
+- `.github/workflows/ci.yml`: main/develop push·PR·수동 실행 → 격리 PostgreSQL/Flyway/API 테스트 → Sharp 테스트 → API 이미지 빌드.
 - API 테스트는 현재 컨텍스트·DB 검증 1개다. 인증·사진 통합 검증 전체를 통과한 것으로 설명하지 않는다.
 - CI DB는 휘발성이며 개발 DB와 분리된다. 테스트 초기화를 위해 개발 Compose 볼륨을 삭제하지 않는다.
 - 인증·사진 통합 검증은 `compose.auth-test.yaml`을 사용한다. `docs/AUTH.md`, `docs/PHOTOS.md`의 순서·fixture·계정 의존성을 확인한다.
@@ -43,7 +43,7 @@ docker run --rm gallery-ingest-ci npm test
 ## 공통 작업·Git 규칙
 
 - `git status --short`와 관련 코드를 먼저 확인하고 사용자 변경을 보존한다. BE·FE는 독립 저장소이므로 각 디렉터리에서 Git 명령을 실행한다.
-- 현재 통합 브랜치는 `main`이다. 일반 변경은 main 기반 작업 브랜치와 PR을 권장한다. develop·자동 릴리즈·commitlint·CodeRabbit 설치를 가정하지 않는다.
+- [배포 매뉴얼](docs/RELEASE.md)을 따른다. develop에서 feature/*를 생성해 develop으로 PR을 보낸다. main과 develop에 직접 커밋하거나 푸시하지 않는다. main은 승인된 [Release] PR로만 갱신하고 [Sync]로 develop에 동기화한다.
 - 커밋은 `type(scope): 한국어 설명`을 권장한다. 예: `docs(ai): 공용 지침 현행화`. 현재 형식 강제 훅은 없다.
 - 변경한 경로만 명시적으로 stage한다. `git add .`, `git add -A`, 훅 우회, 무관한 전체 포맷을 사용하지 않는다.
 - `.env`, 비밀키, 쿠키, 토큰, 사진 내용, GPS, 서명 URL, 개인 AI 설정을 커밋하거나 로그에 남기지 않는다.
@@ -54,7 +54,7 @@ docker run --rm gallery-ingest-ci npm test
 ## 현재 범위·운영
 
 - 최신 배포 선택은 AWS다. 과거 OCI 계획보다 우선한다. 기존 React·Spring Boot/Kotlin·Maven·PostgreSQL 17·Nginx·Docker Compose는 유지한다.
-- 현재 CI는 검증용이다. 이미지 발행·AWS CD·운영 배포는 미구현이다. 유료 AWS/B2 자원 생성은 구체적 설정·비용을 준비해 사용자 확인 후 진행한다.
+- 일반 CI는 검증만 한다. 릴리스 배포는 AWS_CD_ENABLED로 제어하며 운영 S3 검증 전에는 비활성화한다. 유료 AWS/B2 자원 생성은 구체적 설정·비용을 준비해 사용자 확인 후 진행한다.
 - 현재 제품은 비공개 JPEG 갤러리다. RAW·AI 후보정·자동 공개·RAW 삭제는 후속 요구사항이다. 기존 사진의 공개·원본 보존 정책에 소급 적용하지 않는다.
 
 ## 공용 AI 설정

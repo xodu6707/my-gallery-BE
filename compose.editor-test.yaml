@@ -1,0 +1,12 @@
+# Overlay for the disposable auth stack. Uses the current locally built jar and frontend.
+services:
+  api:
+    environment:
+      GALLERY_MEMBER_EMAILS: ${GALLERY_MEMBER_EMAILS:-photographer@example.com}
+      EDITOR_TOKEN: ${EDITOR_TOKEN:?Set a dedicated editor token}
+    volumes:
+      - ./api/target/api-0.0.1-SNAPSHOT.jar:/app/app.jar:ro
+  web:
+    volumes:
+      - ../frontend/dist:/usr/share/nginx/html:ro
+      - ../frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro

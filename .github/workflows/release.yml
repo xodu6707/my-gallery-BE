@@ -1,0 +1,102 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version (e.g. 1.2.3)
+        required: true
+        type: string
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+concurrency:
+  group: gallery-release-${{ github.event_name == 'workflow_dispatch' && 'main' || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  open:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open release PR
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          tag="v$VERSION"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
+          jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' <<< "$refs"
+          prs=$(gh pr list --base main --head develop --json number)
+          [[ "$prs" == '[]' ]]
+          diff=$(gh api "repos/$GH_REPO/compare/main...develop")
+          jq -e '.behind_by == 0 and (.files | length > 0)' <<< "$diff"
+          {
+            echo '- [x] Generate release notes'
+            echo
+            jq -r '.commits[] | "- " + .sha[0:7] + " " + (.commit.message | split("\n")[0])' <<< "$diff"
+          } > "$RUNNER_TEMP/notes.md"
+          gh pr create --base main --head develop --title "[Release] $tag" --body-file "$RUNNER_TEMP/notes.md"
+
+  release:
+    if: >-
+      github.event_name == 'pull_request_review' && github.event.review.state == 'approved' &&
+      github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'develop' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.review.commit_id == github.event.pull_request.head.sha &&
+      startsWith(github.event.pull_request.title, '[Release] v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - name: Require passing checks and current approval
+        run: |
+          set -euo pipefail
+          [[ "$TITLE" =~ ^\[Release\]\ (v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]
+          tag="${BASH_REMATCH[1]}"
+          gh pr checks "$PR" --required --watch --fail-fast
+          info=$(gh pr view "$PR" --json title,headRefOid,baseRefName,state,reviewDecision,body,isDraft)
+          jq -e --arg sha "$HEAD_SHA" --arg title "$TITLE" '
+            .headRefOid == $sha and .title == $title and .baseRefName == "main" and
+            .state == "OPEN" and .reviewDecision == "APPROVED" and (.isDraft | not)' <<< "$info"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag")
+          jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' <<< "$refs"
+          jq -r '.body' <<< "$info" > "$RUNNER_TEMP/notes.md"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Squash approved revision and publish its release
+        run: |
+          set -euo pipefail
+          result=$(gh api -X PUT "repos/$GH_REPO/pulls/$PR/merge" -f sha="$HEAD_SHA" -f merge_method=squash -f commit_title="$TAG")
+          sha=$(jq -er 'select(.merged == true) | .sha' <<< "$result")
+          echo "MERGE_SHA=$sha" >> "$GITHUB_ENV"
+          notes="$RUNNER_TEMP/notes.md"
+          if grep -Fxiq -- '- [x] Generate release notes' "$notes"; then
+            gh release create "$TAG" --target "$sha" --title "$TAG" --generate-notes
+          else
+            gh release create "$TAG" --target "$sha" --title "$TAG" --notes-file "$notes"
+          fi
+      - name: Sync released main back into develop
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+        run: |
+          gh api -X POST "repos/$GH_REPO/merges" -f base=develop -f head="$MERGE_SHA" -f commit_message="[Sync] $TAG" --silent
+      - name: Start production pipeline on main
+        if: vars.AWS_CD_ENABLED == 'true'
+        run: gh workflow run ci.yml --ref main -f release_tag="$TAG"

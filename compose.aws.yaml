@@ -1,0 +1,38 @@
+# Staging template only. Requires the production StoragePort described in docs/AWS.md.
+name: gallery
+services:
+  web:
+    image: ${WEB_IMAGE:?required}
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["127.0.0.1:15173:80"]
+  api:
+    image: ${API_IMAGE:?required}
+    restart: unless-stopped
+    depends_on: [ingest]
+    environment:
+      SPRING_PROFILES_ACTIVE: aws
+      DATABASE_URL: ${DATABASE_URL:?required}
+      DATABASE_USER: ${DATABASE_USER:?required}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?required}
+      PUBLIC_URL: ${PUBLIC_URL:?required}
+      COOKIE_SECURE: "true"
+      REGISTRATION_OPEN: "false"
+      OWNER_EMAIL: ${OWNER_EMAIL:?required}
+      MAIL_FROM: ${MAIL_FROM:?required}
+      MAIL_HOST: ${MAIL_HOST:?required}
+      MAIL_PORT: "587"
+      MAIL_USER: ${MAIL_USER:?required}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?required}
+      MAIL_AUTH: "true"
+      MAIL_TLS: "true"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED: "true"
+      STORAGE_BUCKET: ${STORAGE_BUCKET:?required}
+      AWS_REGION: ap-northeast-2
+      INGEST_URL: http://ingest:8090
+      INGEST_TOKEN: ${INGEST_TOKEN:?required}
+  ingest:
+    image: ${INGEST_IMAGE:?required}
+    restart: unless-stopped
+    environment:
+      INGEST_TOKEN: ${INGEST_TOKEN:?required}

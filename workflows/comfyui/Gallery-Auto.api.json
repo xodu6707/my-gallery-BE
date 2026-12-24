@@ -1,0 +1,19 @@
+{
+  "1": {
+    "class_type": "GalleryJPEG",
+    "inputs": {
+      "image": "gallery-chart.jpg"
+    }
+  },
+  "2": {
+    "class_type": "GalleryAuto",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "correction": 1,
+      "bokeh": 0.7
+    }
+  }
+}

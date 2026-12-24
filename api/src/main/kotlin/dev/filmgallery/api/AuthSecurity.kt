@@ -19,6 +19,22 @@ import org.springframework.web.filter.OncePerRequestFilter
 
 @Configuration
 class AuthSecurity {
+    @Bean
+    @org.springframework.core.annotation.Order(1)
+    fun editorSecurity(http: HttpSecurity, @org.springframework.beans.factory.annotation.Value("\${EDITOR_TOKEN:}") token: String): SecurityFilterChain {
+        http.securityMatcher("/api/editor/**")
+            .csrf { it.disable() }
+            .sessionManagement { it.sessionCreationPolicy(org.springframework.security.config.http.SessionCreationPolicy.STATELESS) }
+            .authorizeHttpRequests { rules ->
+                rules.anyRequest().access { _, context ->
+                    val header = context.request.getHeader("Authorization").orEmpty()
+                    org.springframework.security.authorization.AuthorizationDecision(
+                        token.length >= 32 && java.security.MessageDigest.isEqual(header.toByteArray(), "Bearer $token".toByteArray())
+                    )
+                }
+            }
+        return http.build()
+    }
     @Bean fun passwordEncoder(): PasswordEncoder = Argon2PasswordEncoder(16, 32, 1, 19456, 2)
     @Bean fun contextRepository() = HttpSessionSecurityContextRepository()
     @Bean fun csrfRepository() = HttpSessionCsrfTokenRepository()
@@ -27,6 +43,7 @@ class AuthSecurity {
         http.securityContext { it.securityContextRepository(repository) }
             .csrf { it.csrfTokenRepository(csrf) }
             .authorizeHttpRequests {
+                it.requestMatchers(org.springframework.http.HttpMethod.GET, "/api/gallery", "/api/gallery/photos/*/*").permitAll()
                 it.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/auth/signup/request", "/api/auth/signup/complete", "/api/auth/reset/request", "/api/auth/reset/complete", "/api/stack", "/actuator/health").permitAll()
                     .requestMatchers("/api/me", "/api/photo-settings", "/api/shoot-sessions", "/api/shoot-sessions/**", "/api/photos/**").authenticated().anyRequest().denyAll()
             }

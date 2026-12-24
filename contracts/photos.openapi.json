@@ -3,7 +3,7 @@
   "info": {
     "title": "A6400 Photo Management",
     "version": "0.1.0",
-    "description": "JPEG only. See docs/PHOTOS.md for response fields, lifecycle and local-emulator limitations."
+    "description": "JPEG and Sony ARW. See docs/PHOTOS.md for response fields, lifecycle and local-emulator limitations."
   },
   "servers": [
     {
@@ -11,6 +11,45 @@
     }
   ],
   "paths": {
+    "/api/photos/{id}/edit": {"post": {"summary": "Queue or retry a private AI edit","security": [{"session": []}],"parameters": [{"name": "id","in": "path","required": true,"schema": {"type": "string","format": "uuid"}},{"name": "X-CSRF-TOKEN","in": "header","required": true,"schema": {"type": "string"},"description": "Get token from /api/auth/csrf using the same cookie."}],"responses": {"200": {"description": "Queue or retry a private AI edit","content": {"application/json": {"schema": {"$ref": "#/components/schemas/Photo"}}}},"default": {"description": "400 invalid, 401 not logged in, 403 CSRF, 404 not owned/deleted, 409 conflict, 413 size, 503 storage","content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}}},
+    "/api/editor/claim": {"post": {"summary": "Claim one photo for five minutes","security": [{"editor": []}],"responses": {"200": {"description": "Claim one photo for five minutes","content": {"application/json": {"schema": {"type": "object","required": ["id","lease","develop"],"properties": {"develop":{"type":"boolean"},"id": {"type": "string","format": "uuid"},"lease": {"type": "string","format": "uuid"}}}}}},"401": {"description": "Invalid worker token"},"404": {"description": "Missing photo or expired lease"},"204": {"description": "No work"}}}},
+    "/api/editor/{id}/source": {"get": {"summary": "Assigned source, ARW for a development job or JPEG for an edit","security": [{"editor": []}],"responses": {"200": {"description": "Assigned source, ARW for a development job or JPEG for an edit","content": {"application/octet-stream": {}}},"401": {"description": "Invalid worker token"},"404": {"description": "Missing photo or expired lease"}},"parameters": [{"in": "path","name": "id","required": true,"schema": {"type": "string","format": "uuid"}},{"in": "header","name": "X-Edit-Lease","required": true,"schema": {"type": "string","format": "uuid"}}]}},
+    "/api/editor/{id}/renew": {"post": {"summary": "Extend lease","security": [{"editor": []}],"responses": {"200": {"description": "Extend lease"},"401": {"description": "Invalid worker token"},"404": {"description": "Missing photo or expired lease"}},"parameters": [{"in": "path","name": "id","required": true,"schema": {"type": "string","format": "uuid"}},{"in": "header","name": "X-Edit-Lease","required": true,"schema": {"type": "string","format": "uuid"}}]}},
+    "/api/editor/{id}/fail": {"post": {"summary": "Report failure","security": [{"editor": []}],"responses": {"200": {"description": "Report failure"},"401": {"description": "Invalid worker token"},"404": {"description": "Missing photo or expired lease"}},"parameters": [{"in": "path","name": "id","required": true,"schema": {"type": "string","format": "uuid"}},{"in": "header","name": "X-Edit-Lease","required": true,"schema": {"type": "string","format": "uuid"}}]}},
+    "/api/editor/{id}/result": {"put": {"summary": "Complete with JPEG under 40000000 bytes","security": [{"editor": []}],"responses": {"200": {"description": "Complete with JPEG under 40000000 bytes"},"401": {"description": "Invalid worker token"},"404": {"description": "Missing photo or expired lease"}},"parameters": [{"in": "path","name": "id","required": true,"schema": {"type": "string","format": "uuid"}},{"in": "header","name": "X-Edit-Lease","required": true,"schema": {"type": "string","format": "uuid"}}],"requestBody": {"required": true,"content": {"multipart/form-data": {"schema": {"type": "object","required": ["file"],"properties": {"file": {"type": "string","format": "binary"}}}}}}}},
+    "/api/gallery": {
+      "get": {
+        "summary": "Published sessions in descending shoot date order",
+        "security": [],
+        "responses": {"200": {"description": "Array of id, title, date, category, description, cover and photos (id, title, src)"}}
+      }
+    },
+    "/api/gallery/photos/{id}/{variant}": {
+      "get": {
+        "security": [],
+        "parameters": [
+          {"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}},
+          {"in": "path", "name": "variant", "required": true, "schema": {"enum": ["thumbnail", "view"]}}
+        ],
+        "responses": {"200": {"description": "Published JPEG, no-store"}, "404": {"description": "Unavailable or private"}}
+      }
+    },
+    "/api/photos/{id}/publication": {
+      "put": {
+        "summary": "Set publication state with owner session and CSRF token",
+        "security": [{"session": []}],
+        "parameters": [{"in": "path", "name": "id", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object", "required": ["published"], "properties": {"published": {"type": "boolean"}, "edited": {"type":"boolean","default":false}}
+        }}}},
+        "responses": {
+          "200": {"description": "Owner photo DTO including published"},
+          "403": {"description": "Invalid CSRF token"},
+          "404": {"description": "Not owned or deleted"},
+          "409": {"description": "Not ready"}
+        }
+      }
+    },
     "/api/photo-settings": {
       "get": {
         "summary": "Upload limits",
@@ -470,7 +509,7 @@
     },
     "/api/photos/{id}/content": {
       "put": {
-        "summary": "Immutable JPEG upload through authenticated proxy",
+        "summary": "Immutable JPEG or Sony ARW upload through authenticated proxy",
         "security": [
           {
             "session": []
@@ -498,7 +537,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Immutable JPEG upload through authenticated proxy"
+            "description": "Immutable JPEG or Sony ARW upload through authenticated proxy"
           },
           "default": {
             "description": "400 invalid, 401 not logged in, 403 CSRF, 404 not owned/deleted, 409 conflict, 413 size, 503 storage",
@@ -662,7 +701,7 @@
               "enum": [
                 "thumbnail",
                 "view",
-                "original"
+                "original", "edited", "edit-preview", "developed"
               ]
             }
           }
@@ -671,6 +710,7 @@
           "200": {
             "description": "Private no-store image; original as attachment",
             "content": {
+              "application/octet-stream": {"schema":{"type":"string","format":"binary"}},
               "image/jpeg": {
                 "schema": {
                   "type": "string",
@@ -728,6 +768,7 @@
           "size"
         ],
         "properties": {
+          "autoEdit": {"type":"boolean","default":false},
           "requestId": {
             "type": "string",
             "format": "uuid"
@@ -752,6 +793,10 @@
           "filename"
         ],
         "properties": {
+          "raw": {"type":"boolean"},
+          "published": {"type":"boolean"},
+          "publishEdited": {"type":"boolean"},
+          "editState": {"enum": ["NONE", "QUEUED", "PROCESSING", "READY", "FAILED"]},
           "id": {
             "type": "string",
             "format": "uuid"
@@ -824,6 +869,7 @@
       }
     },
     "securitySchemes": {
+      "editor": {"type": "http", "scheme": "bearer"},
       "session": {
         "type": "apiKey",
         "in": "cookie",

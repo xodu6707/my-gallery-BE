@@ -77,7 +77,7 @@ class PhotoProcessor(private val jdbc: JdbcTemplate, private val tx: Transaction
     @Scheduled(fixedDelayString = "\${gallery.photos.cleanup-ms:30000}")
     fun cleanup() {
         // Resolve lost completion notifications using verified, immutable uploads.
-        jdbc.update("""INSERT INTO processing_jobs(photo_id) SELECT id FROM photos WHERE status='UPLOADING' AND original_sha256 IS NOT NULL AND created_at<now()-interval '10 minutes' ON CONFLICT DO NOTHING""")
+        jdbc.update("""INSERT INTO processing_jobs(photo_id) SELECT id FROM photos WHERE NOT raw_file AND status='UPLOADING' AND original_sha256 IS NOT NULL AND created_at<now()-interval '10 minutes' ON CONFLICT DO NOTHING""")
         jdbc.update("UPDATE photos SET status='QUEUED' WHERE status='UPLOADING' AND original_sha256 IS NOT NULL AND created_at<now()-interval '10 minutes'")
         jdbc.update("""WITH expired AS (
           UPDATE photos SET status='DELETED',deleted_at=now() WHERE status='UPLOADING' AND original_sha256 IS NULL AND created_at<now()-interval '24 hours' RETURNING original_key
@@ -88,7 +88,7 @@ class PhotoProcessor(private val jdbc: JdbcTemplate, private val tx: Transaction
                 tx.executeWithoutResult {
                     val locked = jdbc.queryForList("SELECT object_key FROM storage_garbage WHERE object_key=? AND not_before<=now() FOR UPDATE SKIP LOCKED", key)
                     if (locked.isEmpty()) return@executeWithoutResult
-                    val references = jdbc.queryForObject("SELECT count(*) FROM photos WHERE deleted_at IS NULL AND (original_key=? OR thumb_key=? OR view_key=?)", Int::class.java, key, key, key)
+                    val references = jdbc.queryForObject("SELECT count(*) FROM photos WHERE deleted_at IS NULL AND (original_key=? OR thumb_key=? OR view_key=? OR edit_key=? OR edit_preview=? OR edit_thumb=? OR developed_key=?)", Int::class.java, key, key, key, key, key, key, key)
                     if (references == 0) storage.delete(key)
                     jdbc.update("DELETE FROM storage_garbage WHERE object_key=?", key)
                 }

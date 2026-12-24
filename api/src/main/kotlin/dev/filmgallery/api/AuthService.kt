@@ -40,6 +40,11 @@ class AuthService(
     @Value("\${gallery.auth.public-url}") private val publicUrl: String,
     @Value("\${gallery.auth.mail-from}") private val mailFrom: String,
 ) {
+    @Value("\${GALLERY_MEMBER_EMAILS:}") private var memberEmails: String = ""
+    fun role(email: String) = if (email.equals(owner.trim(), ignoreCase = true)) "OWNER" else "MEMBER"
+    private fun accepts(email: String) = registrationOpen && (role(email) == "OWNER" ||
+        memberEmails.split(',').any { it.trim().equals(email, ignoreCase = true) })
+
     private val random = SecureRandom()
     private val dummyHash = encoder.encode(UUID.randomUUID().toString())
     private fun limit(key: String, maximum: Int, seconds: Int) {
@@ -61,7 +66,7 @@ class AuthService(
     fun validSession(id: String, version: Int): Boolean = jdbc.queryForObject(
         "SELECT count(*) FROM auth_users WHERE id::text=? AND version=?", Int::class.java, id, version) == 1
     fun current(id: String) = jdbc.query("SELECT id,email FROM auth_users WHERE id::text=?", { rs, _ ->
-        mapOf("id" to rs.getString("id"), "email" to rs.getString("email"), "role" to "OWNER")
+        mapOf("id" to rs.getString("id"), "email" to rs.getString("email"), "role" to role(rs.getString("email")))
     }, id).firstOrNull() ?: throw AuthProblem(401, "로그인이 필요합니다.")
     fun password(value: String) {
         if (value.length !in 15..128) throw AuthProblem(400, "비밀번호는 15~128자로 입력해 주세요.")
@@ -83,7 +88,7 @@ class AuthService(
         limit("mail:$purpose:$normalized", 5, 3600)
         lockEmail(normalized)
         val user = account(normalized)
-        if (purpose == "signup" && (!registrationOpen || owner.isBlank() || normalized != owner.trim().lowercase(Locale.ROOT) || user != null)) return
+        if (purpose == "signup" && (!accepts(normalized) || user != null)) return
         if (purpose == "reset" && user == null) return
         jdbc.update("DELETE FROM auth_tokens WHERE expires_at < CURRENT_TIMESTAMP")
         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
@@ -107,7 +112,7 @@ class AuthService(
         val email = jdbc.query("DELETE FROM auth_tokens WHERE digest=? AND purpose=? AND expires_at>CURRENT_TIMESTAMP RETURNING email", { rs, _ -> rs.getString(1) }, digest(token), purpose).firstOrNull()
             ?: throw AuthProblem(400, "인증 링크가 만료되었거나 이미 사용되었습니다.")
         if (purpose == "signup") {
-            if (!registrationOpen || email != owner.trim().lowercase(Locale.ROOT)) throw AuthProblem(403, "현재 가입할 수 없습니다.")
+            if (!accepts(email)) throw AuthProblem(403, "현재 가입할 수 없습니다.")
             val inserted = jdbc.update("INSERT INTO auth_users(id,email,password_hash) VALUES (?,?,?) ON CONFLICT(email) DO NOTHING", UUID.randomUUID(), email, encoder.encode(password))
             if (inserted != 1) throw AuthProblem(400, "이미 가입된 계정입니다. 로그인해 주세요.")
         } else {

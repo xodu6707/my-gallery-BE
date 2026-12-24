@@ -16,18 +16,19 @@ interface StoragePort {
     fun delete(key: String)
 }
 
-// Local emulator only. Production OCI authorization belongs in a separate adapter.
+// Fail startup in AWS until a production StoragePort is configured.
+@org.springframework.context.annotation.Profile("!aws")
 @Component
 class S3MockStorage(@Value("\${gallery.storage.endpoint}") private val endpoint: String,
                     @Value("\${gallery.storage.bucket}") private val bucket: String) : StoragePort {
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
     override fun uploadPath(photoId: String) = "/api/photos/$photoId/content"
     private fun request(key: String): HttpRequest.Builder {
-        require(Regex("^[a-zA-Z0-9/-]+\\.jpg$").matches(key))
+        require(Regex("^[a-zA-Z0-9/-]+\\.(jpg|arw)$").matches(key))
         return HttpRequest.newBuilder(URI.create("${endpoint.trimEnd('/')}/$bucket/$key")).timeout(Duration.ofSeconds(30))
     }
     override fun put(key: String, bytes: ByteArray) {
-        val response = http.send(request(key).header("Content-Type", "image/jpeg").PUT(HttpRequest.BodyPublishers.ofByteArray(bytes)).build(), HttpResponse.BodyHandlers.discarding())
+        val response = http.send(request(key).header("Content-Type", if (key.endsWith(".arw")) "application/octet-stream" else "image/jpeg").PUT(HttpRequest.BodyPublishers.ofByteArray(bytes)).build(), HttpResponse.BodyHandlers.discarding())
         check(response.statusCode() in 200..299) { "Storage write failed" }
     }
     override fun get(key: String): ByteArray {
