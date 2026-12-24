@@ -4,7 +4,9 @@
 
 저장소: https://github.com/xodu6707/my-gallery-BE
 
-`main` push, PR, 수동 실행 시 `.github/workflows/ci.yml`이 API 테스트와 Flyway 마이그레이션, Sharp 테스트, API Docker 이미지 빌드를 검증한다. `compose.ci.yaml`은 개발 DB와 다른 프로젝트의 휘발 PostgreSQL을 사용한다.
+[브랜치 관리 및 릴리스 매뉴얼](docs/RELEASE.md)
+
+`main`과 `develop` push, 두 브랜치 대상 PR, 수동 실행 시 `.github/workflows/ci.yml`이 API 테스트와 Flyway 마이그레이션, Sharp 테스트, API Docker 이미지 빌드를 검증한다. `compose.ci.yaml`은 개발 DB와 다른 프로젝트의 휘발 PostgreSQL을 사용한다.
 
 ```powershell
 docker compose -f compose.ci.yaml up --build --abort-on-container-exit --exit-code-from api-test api-test

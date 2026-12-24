@@ -32,7 +32,7 @@ paths:
       operationId: completeSignup
       requestBody: { $ref: '#/components/requestBodies/Complete' }
       responses:
-        '204': { description: Email verified and owner account created. Log in separately. }
+        '204': { description: Email verified and account created. Log in separately. }
         default: { $ref: '#/components/responses/Error' }
   /api/auth/login:
     post:
@@ -60,7 +60,7 @@ paths:
       security: [{ session: [] }]
       responses:
         '200':
-          description: Current verified owner.
+          description: Current verified account.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Account' }
@@ -98,7 +98,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         email: { type: string, format: email }
-        role: { type: string, enum: [OWNER] }
+        role: { type: string, enum: [OWNER, MEMBER] }
     Message:
       type: object
       required: [message]

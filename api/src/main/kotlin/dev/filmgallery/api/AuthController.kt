@@ -28,7 +28,7 @@ class AuthController(private val service: AuthService, private val repository: H
     @GetMapping("/api/me") fun me(auth: Authentication) = service.current(auth.name)
     @PostMapping("/api/auth/login") fun login(@Valid @RequestBody body: LoginRequest, request: HttpServletRequest, response: HttpServletResponse): Map<String, String> {
         val user = service.authenticate(body.email, body.password, request.remoteAddr)
-        val auth = UsernamePasswordAuthenticationToken.authenticated(user.id.toString(), null, listOf(SimpleGrantedAuthority("ROLE_OWNER")))
+        val auth = UsernamePasswordAuthenticationToken.authenticated(user.id.toString(), null, listOf(SimpleGrantedAuthority("ROLE_${service.role(user.email)}")))
         ChangeSessionIdAuthenticationStrategy().onAuthentication(auth, request, response)
         csrfRepository.saveToken(null, request, response)
         val context = SecurityContextHolder.createEmptyContext().also { it.authentication = auth }

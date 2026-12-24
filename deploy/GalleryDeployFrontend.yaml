@@ -1,0 +1,14 @@
+schemaVersion: '2.2'
+description: Deploy verified gallery frontend images
+parameters:
+  Tag:
+    type: String
+    allowedPattern: '^[a-f0-9]{40}-[1-9][0-9]{0,14}-[1-9][0-9]{0,6}$'
+    interpolationType: ENV_VAR
+mainSteps:
+  - action: aws:runShellScript
+    name: deploy
+    inputs:
+      timeoutSeconds: '1500'
+      runCommand:
+        - 'exec /opt/gallery/deploy.sh frontend "$SSM_Tag"'
